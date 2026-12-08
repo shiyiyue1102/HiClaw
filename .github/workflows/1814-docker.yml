@@ -11,7 +11,7 @@ permissions:
 
 env:
   CI_REGISTRY: higress-registry.us-west-1.cr.aliyuncs.com
-  CORE_REF: 291fb7623d329db57fda1ed9b9d1375ce0cf6fe1
+  CORE_REF: 1b978a6da4f036f199289984463164aba646691e
 
 jobs:
   embedded:
@@ -55,7 +55,7 @@ jobs:
         include:
           - name: deepseek
             runtime: deepseek-harness
-            ref: 8ddbf647dd2aa8bb8821e805b7f1d3fe7aef8655
+            ref: 5c16ddfe266c20929cefcf3f8ad7041b25ac2a19
           - name: hermes
             runtime: hermes
             ref: a989e76e9cabc15e244e41c208e04e3e29f2f846
