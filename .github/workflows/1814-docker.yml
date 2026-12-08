@@ -1,134 +1,31 @@
-name: AgentTeams 1814 isolated Docker validation
-
+name: Verify Tuwunel quiet room full-state sync
 on:
   push:
-    branches: ['at1814-docker-*']
-  workflow_dispatch:
-
+    branches: [at1814-docker-tuwunel-state-20261209]
 permissions:
   contents: read
   actions: read
-
-env:
-  CI_REGISTRY: higress-registry.us-west-1.cr.aliyuncs.com
-  CORE_REF: 3314b834eca9edeb4c29be31d85fccf3d920272b
-
 jobs:
-  embedded:
-    if: ${{ false }}
+  quiet-room:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
     env:
       TAG: local-20261209015100
     steps:
       - uses: actions/checkout@v4
-        with:
-          repository: agentscope-ai/AgentTeams
-          ref: ${{ env.CORE_REF }}
-          path: core
-          submodules: recursive
-          persist-credentials: false
-      - name: Build disposable Controller, Tuwunel and MinIO image
-        run: |
-          make -C core build-embedded VERSION="$TAG" HIGRESS_REGISTRY="$CI_REGISTRY" \
-            DOCKER_BUILD_ARGS="--build-arg GOPROXY=https://proxy.golang.org,direct"
-          docker image inspect "agentteams/agentteams-embedded:$TAG" --format '{{.Id}} {{.Os}}/{{.Architecture}}'
-          docker save "agentteams/agentteams-embedded:$TAG" "agentteams/agentteams-controller:$TAG" | gzip -1 > infra.tar.gz
-      - uses: actions/upload-artifact@v4
-        with:
-          name: infrastructure
-          path: infra.tar.gz
-          retention-days: 2
-          compression-level: 0
-
-  harness:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      max-parallel: 6
-      matrix:
-        include:
-          - name: openhuman
-            runtime: openhuman
-            ref: 55cd65e2f5b54d4e7336c587a8eed6c411412772
-    env:
-      TAG: local-20261209015100
-      HARNESS: ${{ matrix.name }}
-      RUNTIME: ${{ matrix.runtime }}
-      HARNESS_REF: ${{ matrix.ref }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: agentscope-ai/AgentTeams
-          ref: ${{ env.CORE_REF }}
-          path: core
-          submodules: recursive
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: agentteams-group/agentteams-harness-${{ matrix.name }}
-          ref: ${{ matrix.ref }}
-          path: harness
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: agentteams-group/agentteams-harness-deepseek
-          ref: 9b6fd64e24ba54868565b4aab82c324403e9270e
-          path: core/deepseek-harness
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        if: matrix.name == 'hermes'
-        with:
-          repository: agentscope-ai/AgentTeams
-          ref: f8e4e52958cddbbe8aa5e2f1700f49f0245ed2ca
-          path: hermes-core
-          submodules: recursive
-          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: infrastructure
           run-id: 48124823308
           github-token: ${{ github.token }}
-      - name: Assemble and identify the targeted Harness image
+      - name: Start the isolated candidate Tuwunel
         run: |
           docker load -i infra.tar.gz
-          rm infra.tar.gz
-          mkdir -p evidence
-          bash build-candidate.sh
-      - name: Verify Tuwunel and MinIO boot
-        run: |
           bash lab.sh "$TAG"
           controller="at1814-${TAG#local-}-controller"
-          for i in $(seq 1 120); do
-            curl -fsS "http://$(docker port "$controller" 8090)/healthz" >/dev/null &&
-              curl -fsS "http://$(docker port "$controller" 6167)/_matrix/client/versions" >/dev/null &&
-              curl -fsS "http://$(docker port "$controller" 9000)/minio/health/ready" >/dev/null &&
-              docker exec "$controller" test -s /var/run/agentteams/cli-token && break
+          for n in $(seq 1 120); do
+            docker exec "$controller" test -s /var/run/agentteams/cli-token && break
             sleep 2
           done
-          curl -fsS "http://$(docker port "$controller" 8090)/healthz"
-          curl -fsS "http://$(docker port "$controller" 6167)/_matrix/client/versions"
-          curl -fsS "http://$(docker port "$controller" 9000)/minio/health/ready"
-          docker exec "$controller" agt get workers -o json >/dev/null
-          docker exec "$controller" sh -ec 'mc alias set lab http://127.0.0.1:9000 "$AGENTTEAMS_MINIO_USER" "$AGENTTEAMS_MINIO_PASSWORD" >/dev/null'
-      - name: Run native Matrix recovery acceptance
-        shell: bash
-        run: python3 accept.py "$RUNTIME" "$TAG" | tee evidence/accept.jsonl
-      - name: Collect disposable runtime logs
-        if: always()
-        run: |
-          mkdir -p evidence
-          for container in $(docker ps -a --filter "name=at1814-${TAG#local-}-" --format '{{.Names}}'); do
-            docker logs "$container" 2>&1 | sed -E \
-              's/(syt_|syt-|Bearer )[[:alnum:]_.-]+/[REDACTED]/g' > "evidence/$container.log"
-          done
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: acceptance-${{ matrix.name }}
-          path: evidence/
-          retention-days: 3
+          docker exec "$controller" test -s /var/run/agentteams/cli-token
+      - name: Verify a quiet joined room at the unchanged timeline boundary
+        run: python3 quiet-room.py "$TAG"
