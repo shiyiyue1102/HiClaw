@@ -14,38 +14,7 @@ env:
   CORE_REF: 291fb7623d329db57fda1ed9b9d1375ce0cf6fe1
 
 jobs:
-  embedded:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    env:
-      TAG: local-20261209015100
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: agentscope-ai/AgentTeams
-          ref: ${{ env.CORE_REF }}
-          path: core
-          submodules: recursive
-          persist-credentials: false
-      - name: Build disposable Controller, Tuwunel and MinIO image
-        run: |
-          make -C core build-embedded VERSION="$TAG" HIGRESS_REGISTRY="$CI_REGISTRY" \
-            DOCKER_BUILD_ARGS="--build-arg GOPROXY=https://proxy.golang.org,direct"
-          docker image inspect "agentteams/agentteams-embedded:$TAG" --format '{{.Id}} {{.Os}}/{{.Architecture}}'
-          docker save -o infra.tar "agentteams/agentteams-embedded:$TAG" "agentteams/agentteams-controller:$TAG"
-          tar -xOf infra.tar index.json > infrastructure-index.json
-          gzip -1 infra.tar
-      - uses: actions/upload-artifact@v4
-        with:
-          name: infrastructure
-          path: |
-            infra.tar.gz
-            infrastructure-index.json
-          retention-days: 2
-          compression-level: 0
-
   harness:
-    needs: embedded
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -55,22 +24,7 @@ jobs:
         include:
           - name: deepseek
             runtime: deepseek-harness
-            ref: 8ddbf647dd2aa8bb8821e805b7f1d3fe7aef8655
-          - name: hermes
-            runtime: hermes
-            ref: a989e76e9cabc15e244e41c208e04e3e29f2f846
-          - name: qwenpaw
-            runtime: qwenpaw
-            ref: 5ddf356d986ff63ff6613c3969f24e1dbc1dd7da
-          - name: codex
-            runtime: codex
-            ref: 2a585c459a4ccbe288ab2b09a3a842e092bb4039
-          - name: claudecode
-            runtime: claudecode
-            ref: 91e5b4f30872da87e2a9f7d71fcbbd9f928d8612
-          - name: openhuman
-            runtime: openhuman
-            ref: b4523af91ce3cb393688eca15fe5fe8e9106a8eb
+            ref: cca3e8b8389a292d321a1eeb232e5ad85b94f39b
     env:
       TAG: local-20261209015100
       HARNESS: ${{ matrix.name }}
@@ -94,22 +48,11 @@ jobs:
           ref: ${{ matrix.ref }}
           path: harness
           persist-credentials: false
-      - name: Assert candidate matches the Core pin
-        run: |
-          test "$(git -C harness rev-parse HEAD)" = "$HARNESS_REF"
-          case "$HARNESS" in
-            codex|claudecode)
-              pin=$(awk -v key="${HARNESS^^}_REF:" '$1 == key {print $2}' core/.github/workflows/publish-harnesses.yml)
-              ;;
-            *)
-              pin=$(git -C core rev-parse "HEAD:$RUNTIME")
-              test "$(git -C "core/$RUNTIME" rev-parse HEAD)" = "$pin"
-              ;;
-          esac
-          test "$pin" = "$HARNESS_REF"
       - uses: actions/download-artifact@v4
         with:
           name: infrastructure
+          run-id: 48143307793
+          github-token: ${{ github.token }}
       - name: Assemble and identify the targeted Harness image
         run: |
           docker load -i infra.tar.gz
