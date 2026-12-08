@@ -41,8 +41,13 @@ docker buildx build --load --progress=plain --metadata-file "$artifact/buildkit.
     --label "org.opencontainers.image.revision=$HARNESS_REF" \
     --label "io.agentteams.core-shared.revision=$source_ref" \
     "${common[@]}" "${context[@]}" -t "$image" harness
+manifest=
+if docker image save "$image" | tar -xOf - index.json > "$artifact/image-index.json"; then
+    manifest="$(jq -r '.manifests[0].digest // empty' "$artifact/image-index.json")"
+fi
 jq -n --arg harness "$HARNESS_REF" --arg core "$CORE_REF" --arg shared "$source_ref" \
     --arg image "$image" --arg id "$(docker inspect "$image" --format '{{.Id}}')" \
+    --arg manifest "$manifest" \
     --arg infra "$(docker image inspect "agentteams/agentteams-embedded:$TAG" --format '{{.Id}}')" \
-    '{harness:$harness,core:$core,shared_core:$shared,image:$image,image_id:$id,infra_image_id:$infra}' \
+    '{harness:$harness,core:$core,shared_core:$shared,image:$image,image_id:$id,manifest_digest:$manifest,infra_image_id:$infra}' \
     | tee "$artifact/provenance.json"

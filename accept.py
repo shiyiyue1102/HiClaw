@@ -154,7 +154,13 @@ class Acceptance:
                 event.get("content", {}).get("body", "").strip() == f"reply-{marker}"]
 
     def check_reply(self, room, source, marker):
-        replies = wait_for(f"exact native reply to {marker}", lambda: self.replies(room, marker))
+        try:
+            replies = wait_for(f"exact native reply to {marker}", lambda: self.replies(room, marker))
+        except RuntimeError:
+            observed = [event["content"].get("body", "")[:160] for event in self.messages(room)
+                        if event.get("sender") == self.worker_user and event.get("type") == "m.room.message"]
+            self.emit("reply-timeout", room=room, source=source, marker=marker, observed=observed[:5])
+            raise
         assert len(replies) == 1, (marker, [r["event_id"] for r in replies])
         self.emit("matrix-reply", room=room, source=source, marker=marker, reply=replies[0]["event_id"])
         return replies[0]
