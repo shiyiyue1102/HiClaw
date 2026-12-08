@@ -133,9 +133,11 @@ class Acceptance:
         print(json.dumps({"runtime": self.runtime, "run": self.run_id, "case": case, **details}), flush=True)
 
     def create(self):
+        checks = () if self.runtime == "openhuman" else (
+            "--llm-heartbeat-enabled=false", "--autonomous-checks-enabled=false",
+        )
         docker("exec", CONTROLLER, "agt", "create", "worker", "--name", self.name,
-               "--image", self.image, "--runtime", self.runtime, "--no-wait",
-               "--llm-heartbeat-enabled=false", "--autonomous-checks-enabled=false")
+               "--image", self.image, "--runtime", self.runtime, "--no-wait", *checks)
         self.worker_token = wait_for("Worker-scoped API token", lambda: docker(
             "exec", self.worker, "sh", "-c", 'cat "$AGENTTEAMS_AUTH_TOKEN_FILE"'))
         snapshot = wait_for("native durable sync token", lambda: (
@@ -277,6 +279,7 @@ class Acceptance:
         unknown_room = self.create_room("unknown")
         self.invite(unknown_room)
         wait_for("unknown-tool test room joined", lambda: self.joined(unknown_room))
+        self.roundtrip(unknown_room, "S3-room-ready")
         with freeze_native(self.worker):
             unknown, unknown_marker, operation = self.seed_unknown(unknown_room)
             marker = f"AT1814-{self.run_id}-S3-drop-ack"
