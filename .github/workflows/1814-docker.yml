@@ -49,21 +49,6 @@ jobs:
       max-parallel: 6
       matrix:
         include:
-          - name: qwenpaw
-            runtime: qwenpaw
-            ref: 3b594fcfc941f563ee7c468afeb51c1c6d1bfd96
-          - name: codex
-            runtime: codex
-            ref: 4a729bef365f5436287e9fbcc035a3e0ff8bd69d
-          - name: deepseek
-            runtime: deepseek-harness
-            ref: 9b6fd64e24ba54868565b4aab82c324403e9270e
-          - name: hermes
-            runtime: hermes
-            ref: 266505463379c3ddd2e8c56610366ca6a88a440f
-          - name: claudecode
-            runtime: claudecode
-            ref: 3a66173fa8febaad36e165238625a137c52df7fa
           - name: openhuman
             runtime: openhuman
             ref: ef86730e8703c122a83ec0a43e92a74dc8945c58
