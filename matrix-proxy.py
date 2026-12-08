@@ -4,7 +4,7 @@ import json
 import socket
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 
 class MatrixProxy(BaseHTTPRequestHandler):
@@ -21,12 +21,22 @@ class MatrixProxy(BaseHTTPRequestHandler):
             server.request(self.command, self.path, body, headers)
             reply = server.getresponse()
             data = reply.read()
+            path = urlsplit(self.path)
+            if self.command == "GET" and path.path.endswith("/sync") and reply.status == 200:
+                batch = json.loads(data)
+                since = parse_qs(path.query).get("since", [""])[0]
+                for room, update in batch.get("rooms", {}).get("join", {}).items():
+                    for event in update.get("timeline", {}).get("events", []):
+                        if event.get("content", {}).get("algorithm") == "isolated.unsupported-fixture":
+                            print(json.dumps({"event": "undecodable-sync", "room": room,
+                                              "event_id": event["event_id"], "since": since,
+                                              "next_batch": batch["next_batch"]}), flush=True)
             if self.command == "PUT" and "/send/m.room.message/" in self.path and reply.status == 200:
                 content = json.loads(body or "{}")
                 text = content.get("body", "")
                 rule = Path("/lab/faults") / str(text)
                 if text.startswith("reply-AT1814-") and rule.parent == Path("/lab/faults") and rule.is_file():
-                    transaction = unquote(urlsplit(self.path).path.rsplit("/", 1)[1])
+                    transaction = unquote(path.path.rsplit("/", 1)[1])
                     print(json.dumps({"fault": "reply-ack-dropped", "reply": text, "transaction": transaction,
                                       "event_id": json.loads(data)["event_id"]}), flush=True)
                     self.connection.shutdown(socket.SHUT_RDWR)

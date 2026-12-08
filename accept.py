@@ -329,16 +329,25 @@ class Acceptance:
         wait_for("undecodable test room joined", lambda: self.joined(blocked))
         invite = self.create_room("invite-during-undecodable-sync")
         with freeze_native(self.worker):
-            cursors = self.state()["state"]["consumers"]
             poison = self.matrix(f"/rooms/{ENCODE(blocked)}/send/m.room.encrypted/{self.run_id}",
                                  "PUT", {"algorithm": "isolated.unsupported-fixture"})["event_id"]
             source, marker = self.send(healthy, "S2-health-while-native-decode-unresolved")
             self.invite(invite)
         reply = self.check_reply(healthy, source, marker)
         wait_for("invitation handled while native decoding remains unresolved", lambda: self.joined(invite))
-        assert self.state()["state"]["consumers"] == cursors
+        log = docker("logs", PREFIX + "matrix-proxy")
+        batches = [item for line in log.splitlines()
+                   if (item := json.loads(line)).get("event") == "undecodable-sync"
+                   and item["event_id"] == poison]
+        assert batches and all(item["room"] == blocked for item in batches), batches
+        cursors = self.state()["state"]["consumers"].values()
+        sdk_cursors = [value["token"] for value in cursors
+                       if value["format"] == "matrix-rust-sdk-sync-v3" and value["account"] == self.worker_user]
+        assert sdk_cursors == [batches[-1]["since"]], (sdk_cursors, batches)
+        assert sdk_cursors[0] not in {item["next_batch"] for item in batches}, (sdk_cursors, batches)
         self.emit("S2-sdk-pass", unresolved_room=blocked, unresolved_event=poison, invitation=invite,
-                  healthy_room=healthy, healthy_source=source, reply=reply["event_id"], cursor_held=True)
+                  healthy_room=healthy, healthy_source=source, reply=reply["event_id"],
+                  batches=batches, cursor_held=True)
 
 
 if __name__ == "__main__":
