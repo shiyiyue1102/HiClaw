@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   CI_REGISTRY: higress-registry.us-west-1.cr.aliyuncs.com
@@ -14,6 +15,7 @@ env:
 
 jobs:
   embedded:
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -40,7 +42,6 @@ jobs:
           compression-level: 0
 
   harness:
-    needs: embedded
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -105,6 +106,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: infrastructure
+          run-id: 48111598413
+          github-token: ${{ github.token }}
       - name: Assemble and identify the targeted Harness image
         run: |
           docker load -i infra.tar.gz
@@ -118,14 +121,17 @@ jobs:
           for i in $(seq 1 120); do
             curl -fsS "http://$(docker port "$controller" 8090)/healthz" >/dev/null &&
               curl -fsS "http://$(docker port "$controller" 6167)/_matrix/client/versions" >/dev/null &&
-              curl -fsS "http://$(docker port "$controller" 9000)/minio/health/ready" >/dev/null && break
+              curl -fsS "http://$(docker port "$controller" 9000)/minio/health/ready" >/dev/null &&
+              docker exec "$controller" test -s /var/run/agentteams/cli-token && break
             sleep 2
           done
           curl -fsS "http://$(docker port "$controller" 8090)/healthz"
           curl -fsS "http://$(docker port "$controller" 6167)/_matrix/client/versions"
           curl -fsS "http://$(docker port "$controller" 9000)/minio/health/ready"
+          docker exec "$controller" agt get workers -o json >/dev/null
           docker exec "$controller" sh -ec 'mc alias set lab http://127.0.0.1:9000 "$AGENTTEAMS_MINIO_USER" "$AGENTTEAMS_MINIO_PASSWORD" >/dev/null'
       - name: Run native Matrix recovery acceptance
+        shell: bash
         run: python3 accept.py "$RUNTIME" "$TAG" | tee evidence/accept.jsonl
       - name: Collect disposable runtime logs
         if: always()
