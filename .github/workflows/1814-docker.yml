@@ -51,7 +51,7 @@ jobs:
         include:
           - name: openhuman
             runtime: openhuman
-            ref: 55cd65e2f5b54d4e7336c587a8eed6c411412772
+            ref: 9f3d1b4baf86b2dc1842f61f78fe60216b58beab
     env:
       TAG: local-20261209015100
       HARNESS: ${{ matrix.name }}
@@ -94,6 +94,7 @@ jobs:
           run-id: 48124823308
           github-token: ${{ github.token }}
       - name: Assemble and identify the targeted Harness image
+        id: candidate
         run: |
           docker load -i infra.tar.gz
           rm infra.tar.gz
@@ -132,3 +133,13 @@ jobs:
           name: acceptance-${{ matrix.name }}
           path: evidence/
           retention-days: 3
+      - name: Save the isolated candidate for a same-image retry
+        if: always() && steps.candidate.outcome == 'success'
+        run: docker save "agentteams-1814/$HARNESS:$TAG" | gzip -1 > candidate.tar.gz
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.candidate.outcome == 'success'
+        with:
+          name: candidate-${{ matrix.name }}
+          path: candidate.tar.gz
+          retention-days: 2
+          compression-level: 0
