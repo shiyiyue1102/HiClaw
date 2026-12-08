@@ -5,6 +5,7 @@ import secrets
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.error import HTTPError
@@ -64,6 +65,30 @@ def event_key(room, event):
 
 def deadline(seconds):
     return (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
+
+
+@contextmanager
+def freeze_native(worker):
+    # Pause the processes without putting Docker's container state into Paused.
+    # The latter makes the Controller correctly reject any Worker-scoped API call.
+    signal_children = """
+import os, signal, sys
+for pid in [int(p) for p in os.listdir('/proc') if p.isdecimal()]:
+    if pid > 1 and pid not in {os.getpid(), os.getppid()}:
+        try:
+            os.kill(pid, getattr(signal, sys.argv[1]))
+        except ProcessLookupError:
+            pass
+"""
+    docker("kill", "--signal", "STOP", worker)
+    try:
+        docker("exec", worker, "python3", "-c", signal_children, "SIGSTOP")
+        yield
+    finally:
+        try:
+            docker("exec", worker, "python3", "-c", signal_children, "SIGCONT")
+        finally:
+            docker("kill", "--signal", "CONT", worker)
 
 
 class Acceptance:
@@ -184,8 +209,7 @@ class Acceptance:
         gap = self.matrix("/sync?" + query)["rooms"]["join"][affected]["timeline"]["prev_batch"]
         invitation = self.create_room("invite-after-failure")
         missing = hashlib.sha256(f"missing-row-{self.run_id}".encode()).hexdigest()
-        docker("pause", self.worker)
-        try:
+        with freeze_native(self.worker):
             state = self.state()["state"]
             prior_cursors = state["consumers"]
             room = state["rooms"][affected]
@@ -199,8 +223,6 @@ class Acceptance:
             self.invite(invitation)
             a = self.send(affected, "S1-affected")
             b = self.send(healthy, "S1-healthy")
-        finally:
-            docker("unpause", self.worker)
         self.check_reply(affected, *a)
         self.check_reply(healthy, *b)
         after = self.state()["state"]
@@ -249,15 +271,11 @@ class Acceptance:
         unknown_room = self.create_room("unknown")
         self.invite(unknown_room)
         wait_for("unknown-tool test room joined", lambda: self.joined(unknown_room))
-        docker("pause", self.worker)
-        try:
+        with freeze_native(self.worker):
             unknown, unknown_marker, operation = self.seed_unknown(unknown_room)
             marker = f"AT1814-{self.run_id}-S3-drop-ack"
             rule = ROOT / "faults" / ("reply-" + marker)
             rule.touch()
-        finally:
-            docker("unpause", self.worker)
-
         source, marker = self.send(healthy, "S3-drop-ack")
         try:
             reply = self.check_reply(healthy, source, marker)
@@ -266,6 +284,8 @@ class Acceptance:
             assert faults and all(item["event_id"] == reply["event_id"] for item in faults), faults
             original = self.execution(healthy, source)
             assert original["execution"]["checkpoint"]["delivery"] == "pending", original
+            original_count = sum(row.get("marker") == marker for row in self.model_requests())
+            assert original_count > 0
             previous = self.state()["state"]["active_start"]
             started = docker("inspect", "--format", "{{.State.StartedAt}}", self.worker)
             docker("restart", "--time", "2", self.worker)
@@ -280,8 +300,8 @@ class Acceptance:
         assert delivered["execution"].get("message_attempts") == original["execution"].get("message_attempts")
         pinned = self.execution(unknown_room, unknown)
         assert pinned["recovery"] == "verify" and pinned["execution"]["checkpoint"]["operation"] == operation
-        model_requests = [json.loads(row) for row in docker("logs", PREFIX + "model").splitlines()]
-        assert sum(entry.get("marker") == marker for entry in model_requests) == 1
+        model_requests = self.model_requests()
+        assert sum(entry.get("marker") == marker for entry in model_requests) == original_count
         assert not any(entry.get("marker") == unknown_marker for entry in model_requests)
         assert [item["event_id"] for item in self.replies(healthy, marker)] == [reply["event_id"]]
         self.emit("S3-pass", source=source, room=healthy, dropped=faults, unknown_event=unknown, reply=reply["event_id"])
@@ -289,20 +309,20 @@ class Acceptance:
         assert self.state()["state"]["rooms"][affected]["backfill"][gap] == backfill
         self.emit("S4-pass", previous_process=previous, current_process=active, preserved_gap=gap, reply=post["event_id"])
 
+    def model_requests(self):
+        return [json.loads(row) for row in docker("logs", PREFIX + "model").splitlines()]
+
     def native_unresolved_room(self, healthy):
         blocked = self.create_room("undecodable")
         self.invite(blocked)
         wait_for("undecodable test room joined", lambda: self.joined(blocked))
         invite = self.create_room("invite-during-undecodable-sync")
-        docker("pause", self.worker)
-        try:
+        with freeze_native(self.worker):
             cursors = self.state()["state"]["consumers"]
             poison = self.matrix(f"/rooms/{ENCODE(blocked)}/send/m.room.encrypted/{self.run_id}",
                                  "PUT", {"algorithm": "isolated.unsupported-fixture"})["event_id"]
             source, marker = self.send(healthy, "S2-health-while-native-decode-unresolved")
             self.invite(invite)
-        finally:
-            docker("unpause", self.worker)
         reply = self.check_reply(healthy, source, marker)
         wait_for("invitation handled while native decoding remains unresolved", lambda: self.joined(invite))
         assert self.state()["state"]["consumers"] == cursors

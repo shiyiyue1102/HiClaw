@@ -1,8 +1,10 @@
 """Deterministic model endpoints for the isolated native Matrix scenarios."""
 import json
+import os
 import re
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 
 
 def sse(events):
@@ -35,14 +37,15 @@ class Model(BaseHTTPRequestHandler):
         prompt = json.dumps(request.get("messages", request.get("input", "")))
         markers = re.findall(r"AT1814-[A-Za-z0-9-]+", prompt)
         marker = markers[-1] if markers else "ready"
-        print(json.dumps({"path": self.path, "marker": marker}), flush=True)
+        os.write(1, (json.dumps({"path": self.path, "marker": marker}) + "\n").encode())
         answer = f"reply-{marker}"
         model = request.get("model", "claude-sonnet-4-6")
         request_id = str(time.time_ns())
         stream = request.get("stream")
-        if self.path.endswith("/count_tokens"):
+        path = urlsplit(self.path).path
+        if path.endswith("/count_tokens"):
             self.respond({"input_tokens": 5})
-        elif self.path.endswith("/responses"):
+        elif path.endswith("/responses"):
             part = {"type": "output_text", "text": answer, "annotations": []}
             message = {"type": "message", "id": f"msg_{request_id}", "status": "completed",
                        "role": "assistant", "content": [part]}
@@ -64,7 +67,7 @@ class Model(BaseHTTPRequestHandler):
                 ]), "text/event-stream")
             else:
                 self.respond(response)
-        elif self.path.endswith("/messages"):
+        elif path.endswith("/messages"):
             usage = {"input_tokens": 5, "output_tokens": 3}
             message = {"id": f"msg_{request_id}", "type": "message", "role": "assistant", "model": model,
                        "content": [{"type": "text", "text": answer}], "stop_reason": "end_turn", "usage": usage}
