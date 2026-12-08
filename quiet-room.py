@@ -12,7 +12,7 @@ delta = lab.matrix("/sync?" + urlencode(params))
 full = lab.matrix("/sync?" + urlencode({**params, "full_state": "true"}))
 quiet = full["rooms"]["join"][room]
 assert room not in delta.get("rooms", {}).get("join", {}), delta
-assert not quiet["timeline"]["events"], quiet
+assert not quiet.get("timeline", {}).get("events", []), quiet
 assert any(event["type"] == "m.room.member" and event["content"]["membership"] == "join"
            for event in quiet["state"]["events"]), quiet
 print(json.dumps({"room": room, "since": since, "timeline": "unchanged", "membership_restored": True}))
