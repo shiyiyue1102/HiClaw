@@ -60,7 +60,7 @@ jobs:
             ref: 9b6fd64e24ba54868565b4aab82c324403e9270e
           - name: hermes
             runtime: hermes
-            ref: bc5194cbc93002d4cc817921d53a550a9217cca3
+            ref: 266505463379c3ddd2e8c56610366ca6a88a440f
           - name: claudecode
             runtime: claudecode
             ref: 3a66173fa8febaad36e165238625a137c52df7fa

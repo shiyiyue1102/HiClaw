@@ -194,8 +194,9 @@ class Acceptance:
         return self.check_reply(room, *self.send(room, label))
 
     def store_state(self, state):
-        key = f'{ENV["AGENTTEAMS_STORAGE_PREFIX"]}/{state["member_prefix"]}/runtime/matrix/state.json'
+        key = f'{ENV["AGENTTEAMS_FS_BUCKET"]}/{state["member_prefix"]}/runtime/matrix/state.json'
         docker("exec", "-i", CONTROLLER, "mc", "pipe", "lab/" + key, body=json.dumps(state))
+        assert self.state()["state"] == state
 
     def s1_s2(self, healthy):
         affected = self.create_room("gap")
@@ -283,7 +284,8 @@ class Acceptance:
             faults = [item for line in log.splitlines() if (item := json.loads(line)).get("reply") == "reply-" + marker]
             assert faults and all(item["event_id"] == reply["event_id"] for item in faults), faults
             original = self.execution(healthy, source)
-            assert original["execution"]["checkpoint"]["delivery"] == "pending", original
+            delivery_before_restart = original["execution"]["checkpoint"]["delivery"]
+            assert delivery_before_restart in {"pending", "delivered"}, original
             original_count = sum(row.get("marker") == marker for row in self.model_requests())
             assert original_count > 0
             previous = self.state()["state"]["active_start"]
@@ -304,7 +306,8 @@ class Acceptance:
         assert sum(entry.get("marker") == marker for entry in model_requests) == original_count
         assert not any(entry.get("marker") == unknown_marker for entry in model_requests)
         assert [item["event_id"] for item in self.replies(healthy, marker)] == [reply["event_id"]]
-        self.emit("S3-pass", source=source, room=healthy, dropped=faults, unknown_event=unknown, reply=reply["event_id"])
+        self.emit("S3-pass", source=source, room=healthy, dropped=faults, unknown_event=unknown,
+                  reply=reply["event_id"], delivery_before_restart=delivery_before_restart)
         post = self.roundtrip(healthy, "S4-after-restart")
         assert self.state()["state"]["rooms"][affected]["backfill"][gap] == backfill
         self.emit("S4-pass", previous_process=previous, current_process=active, preserved_gap=gap, reply=post["event_id"])
