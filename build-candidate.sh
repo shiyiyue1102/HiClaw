@@ -19,8 +19,6 @@ case "$HARNESS" in
         context=(--build-context "agentteams=$core" --build-context "shared=$core/shared/lib")
         ;;
     hermes)
-        shared="$PWD/hermes-core"
-        source_ref="$(git -C "$shared" rev-parse HEAD)"
         context=(--build-context "agentteams=$shared" --build-context "shared=$shared/shared/lib"
                  --build-context "teamharness=$shared/plugins/teamharness"
                  --build-context "teamharness_trace=$shared/qwenpaw/adapters/teamharness")
@@ -37,10 +35,18 @@ case "$HARNESS" in
         ;;
 esac
 
+build_image="$image"
+if [[ "$HARNESS" == codex && "${ASSEMBLY_RELEASE:-0}" == 1 ]]; then
+    build_image="${image}-source"
+fi
 docker buildx build --load --progress=plain --metadata-file "$artifact/buildkit.json" \
     --label "org.opencontainers.image.revision=$HARNESS_REF" \
     --label "io.agentteams.core-shared.revision=$source_ref" \
-    "${common[@]}" "${context[@]}" -t "$image" harness
+    "${common[@]}" "${context[@]}" -t "$build_image" harness
+if [[ "$build_image" != "$image" ]]; then
+    docker build --build-arg "CODEX_IMAGE=$build_image" --build-arg "CONTROLLER_IMAGE=$controller" \
+        -f "$core/scripts/release/Dockerfile.codex" -t "$image" "$core"
+fi
 manifest=
 if docker image save "$image" | tar -xOf - index.json > "$artifact/image-index.json"; then
     manifest="$(jq -r '.manifests[0].digest // empty' "$artifact/image-index.json")"

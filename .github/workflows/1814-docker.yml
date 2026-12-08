@@ -11,11 +11,10 @@ permissions:
 
 env:
   CI_REGISTRY: higress-registry.us-west-1.cr.aliyuncs.com
-  CORE_REF: 3314b834eca9edeb4c29be31d85fccf3d920272b
+  CORE_REF: 291fb7623d329db57fda1ed9b9d1375ce0cf6fe1
 
 jobs:
   embedded:
-    if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -33,15 +32,20 @@ jobs:
           make -C core build-embedded VERSION="$TAG" HIGRESS_REGISTRY="$CI_REGISTRY" \
             DOCKER_BUILD_ARGS="--build-arg GOPROXY=https://proxy.golang.org,direct"
           docker image inspect "agentteams/agentteams-embedded:$TAG" --format '{{.Id}} {{.Os}}/{{.Architecture}}'
-          docker save "agentteams/agentteams-embedded:$TAG" "agentteams/agentteams-controller:$TAG" | gzip -1 > infra.tar.gz
+          docker save -o infra.tar "agentteams/agentteams-embedded:$TAG" "agentteams/agentteams-controller:$TAG"
+          tar -xOf infra.tar index.json > infrastructure-index.json
+          gzip -1 infra.tar
       - uses: actions/upload-artifact@v4
         with:
           name: infrastructure
-          path: infra.tar.gz
+          path: |
+            infra.tar.gz
+            infrastructure-index.json
           retention-days: 2
           compression-level: 0
 
   harness:
+    needs: embedded
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -49,14 +53,30 @@ jobs:
       max-parallel: 6
       matrix:
         include:
+          - name: deepseek
+            runtime: deepseek-harness
+            ref: 8ddbf647dd2aa8bb8821e805b7f1d3fe7aef8655
+          - name: hermes
+            runtime: hermes
+            ref: a989e76e9cabc15e244e41c208e04e3e29f2f846
+          - name: qwenpaw
+            runtime: qwenpaw
+            ref: 5ddf356d986ff63ff6613c3969f24e1dbc1dd7da
+          - name: codex
+            runtime: codex
+            ref: 2a585c459a4ccbe288ab2b09a3a842e092bb4039
+          - name: claudecode
+            runtime: claudecode
+            ref: 91e5b4f30872da87e2a9f7d71fcbbd9f928d8612
           - name: openhuman
             runtime: openhuman
-            ref: 9f3d1b4baf86b2dc1842f61f78fe60216b58beab
+            ref: b4523af91ce3cb393688eca15fe5fe8e9106a8eb
     env:
       TAG: local-20261209015100
       HARNESS: ${{ matrix.name }}
       RUNTIME: ${{ matrix.runtime }}
       HARNESS_REF: ${{ matrix.ref }}
+      ASSEMBLY_RELEASE: '1'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -74,31 +94,28 @@ jobs:
           ref: ${{ matrix.ref }}
           path: harness
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: agentteams-group/agentteams-harness-deepseek
-          ref: 9b6fd64e24ba54868565b4aab82c324403e9270e
-          path: core/deepseek-harness
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        if: matrix.name == 'hermes'
-        with:
-          repository: agentscope-ai/AgentTeams
-          ref: f8e4e52958cddbbe8aa5e2f1700f49f0245ed2ca
-          path: hermes-core
-          submodules: recursive
-          persist-credentials: false
+      - name: Assert candidate matches the Core pin
+        run: |
+          test "$(git -C harness rev-parse HEAD)" = "$HARNESS_REF"
+          case "$HARNESS" in
+            codex|claudecode)
+              pin=$(awk -v key="${HARNESS^^}_REF:" '$1 == key {print $2}' core/.github/workflows/publish-harnesses.yml)
+              ;;
+            *)
+              pin=$(git -C core rev-parse "HEAD:$RUNTIME")
+              test "$(git -C "core/$RUNTIME" rev-parse HEAD)" = "$pin"
+              ;;
+          esac
+          test "$pin" = "$HARNESS_REF"
       - uses: actions/download-artifact@v4
         with:
           name: infrastructure
-          run-id: 48124823308
-          github-token: ${{ github.token }}
       - name: Assemble and identify the targeted Harness image
-        id: candidate
         run: |
           docker load -i infra.tar.gz
           rm infra.tar.gz
           mkdir -p evidence
+          cp infrastructure-index.json evidence/
           bash build-candidate.sh
       - name: Verify Tuwunel and MinIO boot
         run: |
@@ -133,13 +150,3 @@ jobs:
           name: acceptance-${{ matrix.name }}
           path: evidence/
           retention-days: 3
-      - name: Save the isolated candidate for a same-image retry
-        if: always() && steps.candidate.outcome == 'success'
-        run: docker save "agentteams-1814/$HARNESS:$TAG" | gzip -1 > candidate.tar.gz
-      - uses: actions/upload-artifact@v4
-        if: always() && steps.candidate.outcome == 'success'
-        with:
-          name: candidate-${{ matrix.name }}
-          path: candidate.tar.gz
-          retention-days: 2
-          compression-level: 0
