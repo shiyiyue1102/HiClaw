@@ -11,11 +11,10 @@ permissions:
 
 env:
   CI_REGISTRY: higress-registry.us-west-1.cr.aliyuncs.com
-  CORE_REF: fb15df06925b089b7229438637970129a9b81d7f
+  CORE_REF: 3314b834eca9edeb4c29be31d85fccf3d920272b
 
 jobs:
   embedded:
-    if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -42,6 +41,7 @@ jobs:
           compression-level: 0
 
   harness:
+    needs: embedded
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -49,24 +49,9 @@ jobs:
       max-parallel: 6
       matrix:
         include:
-          - name: qwenpaw
-            runtime: qwenpaw
-            ref: 3b594fcfc941f563ee7c468afeb51c1c6d1bfd96
-          - name: codex
-            runtime: codex
-            ref: 4a729bef365f5436287e9fbcc035a3e0ff8bd69d
-          - name: deepseek
-            runtime: deepseek-harness
-            ref: 9b6fd64e24ba54868565b4aab82c324403e9270e
           - name: hermes
             runtime: hermes
             ref: 266505463379c3ddd2e8c56610366ca6a88a440f
-          - name: claudecode
-            runtime: claudecode
-            ref: 3a66173fa8febaad36e165238625a137c52df7fa
-          - name: openhuman
-            runtime: openhuman
-            ref: ef86730e8703c122a83ec0a43e92a74dc8945c58
     env:
       TAG: local-20261209015100
       HARNESS: ${{ matrix.name }}
@@ -106,8 +91,6 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: infrastructure
-          run-id: 48111598413
-          github-token: ${{ github.token }}
       - name: Assemble and identify the targeted Harness image
         run: |
           docker load -i infra.tar.gz
