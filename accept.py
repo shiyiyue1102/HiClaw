@@ -195,7 +195,12 @@ class Acceptance:
 
     def store_state(self, state):
         key = f'{ENV["AGENTTEAMS_FS_BUCKET"]}/{state["member_prefix"]}/runtime/matrix/state.json'
-        docker("exec", "-i", CONTROLLER, "mc", "pipe", "lab/" + key, body=json.dumps(state))
+        payload = json.dumps(state)
+        docker("exec", "-i", CONTROLLER, "sh", "-ec",
+               'file=$(mktemp); trap \'rm -f "$file"\' EXIT; cat > "$file"; mc cp --disable-multipart "$file" "$1"',
+               "fixture", "lab/" + key, body=payload)
+        object_info = json.loads(docker("exec", CONTROLLER, "mc", "stat", "--json", "lab/" + key))
+        assert object_info["etag"].strip('"') == hashlib.md5(payload.encode()).hexdigest(), object_info
         assert self.state()["state"] == state
 
     def s1_s2(self, healthy):
